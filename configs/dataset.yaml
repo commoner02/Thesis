@@ -9,6 +9,7 @@ paths:
 
 subset:
   max_images: 5000
+  filter_boxes_to_subset: false
   # Assistive indoor & corridor relevant COCO classes (preserving original 0-79 IDs in labels_obj/)
   indoor_assistive_classes:
     - person

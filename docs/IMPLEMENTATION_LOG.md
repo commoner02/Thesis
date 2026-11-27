@@ -37,3 +37,30 @@ Chronological engineering diary recording every file created/modified, installed
     * `test_associated_object_and_frame_result_serialization` PASSED
     * `test_abstract_interfaces_cannot_be_instantiated_directly` PASSED
     * `test_concrete_swappable_stubs_and_passthrough_scheduler` PASSED
+
+
+---
+
+## Milestone 2 (Prompt 2) — Phase 1: Joint Dataset Pipeline & Audit Tool
+
+* **Date:** 2026-11-27
+* **Library Inspection (Guardrail #1):**
+  * Inspected `rapidocr-onnxruntime 1.4.4`:
+    * `RapidOCR.text_det(img: np.ndarray)` returns `(dt_boxes, elapse)` where `dt_boxes` is `(N, 4, 2)` or `None`.
+    * `RapidOCR.__call__(img_content, use_det=..., use_cls=..., use_rec=...)` explicitly supports `use_det=False` (documented for Prompt 7).
+  * Inspected `ultralytics 8.4.218` `YOLO('yolo11n.pt').names` (80 canonical COCO classes `0..79`, matching `configs/dataset.yaml`).
+* **Workspace Changes:**
+  * Removed temporary `archive_m1/` folder as requested.
+  * Updated `configs/dataset.yaml` with `filter_boxes_to_subset: false`.
+* **Files Created:**
+  * `src/data_prep/yolo_io.py` — Shared `YoloBox`, canonical `COCO_NAMES`/`COCO_NAME_TO_ID`, YOLO `.txt` parser/writer, and polygon-to-YOLO box converter.
+  * `src/data_prep/prepare_coco_subset.py` — Deterministic indoor COCO subset filter & `train`/`val`/`test` splitter writing `images/` + `labels_obj/` + `dataset_manifest.json`.
+  * `src/data_prep/generate_text_pseudolabels.py` — Offline `RapidOCR.text_det` runner writing `labels_txt/` (`class_id=0`) and `pseudo_label_summary.json` (total images, images with text, total object/text boxes, `object_to_text_ratio`).
+  * `src/data_prep/audit_viewer.py` — Side-by-side green/red visual audit generator + LabelImg/CVAT export (`classes.txt`, `obj.names`, `obj.data`, `train.txt`).
+  * `src/data_prep/dataset_sanity.py` — Checks 1-to-1 stem alignment, image decoding, and `[0, 1]` bounding-box/class validity.
+  * `tests/test_data_prep.py` — End-to-end test using 5 synthetic indoor scenes + 1 excluded scene running real `RapidOCR` detection.
+* **Design Choices:**
+  * Kept `labels_obj/` and `labels_txt/` strictly separated per image stem so `text_region` (`0`) never collides with COCO class `0` (`person`), and `labels_obj/` remains untouched during pseudo-labeling.
+  * Defaulted `filter_boxes_to_subset: false` so every selected indoor image retains all native COCO boxes (`0..79`), avoiding false-negative penalties on Head A during Stage 2 co-training.
+* **Verification (Gate 2):**
+  * Ran `.venv/bin/pytest tests/test_interfaces.py tests/test_data_prep.py` -> **`5 passed in 2.29s`** (`test_full_phase1_pipeline_on_synthetic_images` verified subset filtering, bit-exact `labels_obj/` preservation, real `RapidOCR` text detection on synthetic images, side-by-side overlays, LabelImg/CVAT export, and `SanityReport` error catching).

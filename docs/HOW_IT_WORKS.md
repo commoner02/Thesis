@@ -1,7 +1,7 @@
 # How It Works — Unified Assistive Vision Pipeline (E1–E6)
 
 > Living architectural guide kept strictly in sync with implemented code.  
-> **Current Milestone:** Prompt 1 — Repository Scaffold & Modular Interfaces (no model surgery or training code implemented yet).
+> **Current Milestone:** Prompt 2 — Phase 1 Joint Dataset Curation, RapidOCR Pseudo-Labeling & Audit Tooling.
 
 ---
 
@@ -53,3 +53,22 @@ Every stage communicates exclusively through typed dataclasses and abstract base
 * **E4:** Kendall homoscedastic uncertainty loss weighting (`s_obj`, `s_txt`).
 * **E5:** Lightweight task-specific `[P3, P4, P5]` feature refinement gates.
 * **E6:** Full geometric association + selective high-res cropped RapidOCR (`use_det=False`) + 2D zones.
+
+
+---
+
+## 5. Phase 1: Joint Dataset Curation & Auto-Labeling (`src/data_prep/`)
+
+Every image in `data/joint_dataset/` receives **two independent, parallel label files** so COCO object labels are never corrupted or re-indexed:
+
+```
+data/joint_dataset/
+├── images/{train,val,test}/<stem>.jpg
+├── labels_obj/{train,val,test}/<stem>.txt   # Native 80-class COCO object IDs (0..79), untouched
+└── labels_txt/{train,val,test}/<stem>.txt   # Auto-generated text_region boxes (class_id = 0)
+```
+
+1. **Subset Filtering (`prepare_coco_subset.py`):** Selects raw COCO images containing at least one indoor/assistive class from `configs/dataset.yaml`, shuffles deterministically (`seed=42`), caps at `max_images`, and splits into `train` / `val` / `test`. All native COCO boxes (`0..79`) in selected images are kept by default so Head A does not suffer missing-label penalties.
+2. **Offline Teacher Pseudo-Labeling (`generate_text_pseudolabels.py`):** Runs pre-trained `RapidOCR.text_det(img_bgr)` **once offline**, converts 4-point polygons into normalized axis-aligned YOLO boxes (`class_id = 0`), filters degenerate tiny boxes (`min_box_width_px`, `min_box_height_px`, `min_box_area_px`), and writes `pseudo_label_summary.json` (including the exact `object_to_text_ratio` used later to justify E4 Kendall weighting).
+3. **Visual Audit & Manual Cleaning (`audit_viewer.py`):** Produces side-by-side panels (`Green = COCO objects`, `Red = text_region`) and exports a LabelImg (`classes.txt`) + CVAT (`obj.names`, `obj.data`, `train.txt`) folder for reviewing val/test splits and 1280×720 corridor frames.
+4. **Integrity Gate (`dataset_sanity.py`):** Verifies 1-to-1 stem alignment across `images/`, `labels_obj/`, and `labels_txt/`, checks unreadable/corrupted images, and validates `[0, 1]` coordinates and class bounds (`0..79` vs `0`).
