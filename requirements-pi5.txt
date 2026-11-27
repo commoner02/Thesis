@@ -1,0 +1,10 @@
+# Raspberry Pi 5 Inference-Only Dependencies (CPU-only, 8 GB RAM)
+# Intentionally excludes torch, torchvision, and ultralytics training stack.
+onnxruntime>=1.18.0
+openvino>=2024.0.0
+rapidocr-onnxruntime>=1.4.0
+opencv-python-headless>=4.9.0
+numpy>=1.24.0
+PyYAML>=6.0
+psutil>=5.9.0
+wordninja>=2.0.0

@@ -1,0 +1,23 @@
+# Development, Training & Evaluation Dependencies (Linux / Kaggle / Colab)
+# Core Deep Learning & Vision
+torch>=2.1.0
+torchvision>=0.16.0
+ultralytics>=8.3.0
+opencv-python>=4.9.0
+numpy>=1.24.0
+Pillow>=10.0.0
+PyYAML>=6.0
+
+# OCR Teacher & Post-Processing
+rapidocr-onnxruntime>=1.4.0
+wordninja>=2.0.0
+
+# Edge Export & Runtime Verification
+onnx>=1.16.0
+onnxruntime>=1.18.0
+openvino>=2024.0.0
+
+# Evaluation, Profiling & Thesis Plots
+psutil>=5.9.0
+matplotlib>=3.8.0
+pytest>=8.0.0

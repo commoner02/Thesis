@@ -1,0 +1,45 @@
+# Phase 1: Joint Dataset Curation & Pseudo-Labeling Configuration
+seed: 42
+
+paths:
+  raw_coco_images: data/coco_raw/images
+  raw_coco_labels: data/coco_raw/labels
+  output_dir: data/joint_dataset
+  audit_dir: data/audit_overlays
+
+subset:
+  max_images: 5000
+  # Assistive indoor & corridor relevant COCO classes (preserving original 0-79 IDs in labels_obj/)
+  indoor_assistive_classes:
+    - person
+    - bicycle
+    - backpack
+    - umbrella
+    - handbag
+    - suitcase
+    - bottle
+    - cup
+    - chair
+    - couch
+    - potted plant
+    - bed
+    - dining table
+    - toilet
+    - tv
+    - laptop
+    - book
+    - clock
+    - stop sign
+    - bench
+
+splits:
+  train: 0.70
+  val: 0.15
+  test: 0.15
+
+pseudo_labeling:
+  # Offline RapidOCR DBNet teacher settings (Head B text_region class_id = 0)
+  min_box_width_px: 8
+  min_box_height_px: 6
+  min_box_area_px: 64
+  drop_text_only_empty: false

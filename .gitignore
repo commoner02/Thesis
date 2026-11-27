@@ -1,0 +1,37 @@
+# Python & Virtual Environment
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Datasets & Training Outputs (git-ignored)
+data/
+runs/
+outputs/
+logs/
+*.jpg
+*.jpeg
+*.png
+*.webp
+!docs/**/*.png
+!docs/**/*.svg
+
+# Model Weights & Exported Artifacts
+*.pt
+*.pth
+*.onnx
+*.onnx.data
+*.bin
+*.xml
+*.param
+weights/
+checkpoints/
+
+# OS & Editor
+.DS_Store
+.vscode/
+.idea/

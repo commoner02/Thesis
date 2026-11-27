@@ -1,0 +1,1 @@
+exp_id,description,runtime,params_m,gflops,obj_map50,obj_map50_95,txt_map50,txt_f1,txt_small_recall,ocr_cer,ocr_wer,assoc_acc,mean_ms,p95_ms,peak_ram_mb,avg_cpu_pct,soc_temp_c,notes

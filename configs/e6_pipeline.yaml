@@ -1,0 +1,43 @@
+# Experiment E6: End-to-End Object-Text Association & Selective Cropped OCR Pipeline
+experiment_id: E6
+raw_frame_size: [1280, 720]
+detector_imgsz: 640
+
+detector:
+  runtime: onnx  # pytorch | onnx | openvino
+  conf_thres_obj: 0.35
+  conf_thres_txt: 0.30
+  iou_thres: 0.45
+
+association:
+  iota_containment_thres: 0.50
+  max_center_dist_norm: 0.35
+  person_suppression_iota: 0.70
+  allow_person_text_override: false
+  top_k_ocr: 5
+  nav_priority_classes:
+    - stop sign
+    - door
+    - tv
+    - laptop
+    - book
+    - bottle
+    - chair
+    - bench
+  collision_merge_classes:
+    - stop sign
+    - book
+  # 2D horizontal zone split (normalized x-center in [0, 1])
+  zone_left_max: 0.333
+  zone_center_max: 0.667
+
+ocr:
+  use_det: false
+  crop_padding_ratio: 0.15
+  min_crop_width_px: 12
+  min_crop_height_px: 10
+  min_laplacian_var: 35.0
+  wordninja_cleanup: true
+
+scheduler:
+  mode: passthrough  # reserved stub for future E7 adaptive frame scheduling
