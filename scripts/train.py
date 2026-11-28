@@ -28,6 +28,8 @@ def main() -> None:
     parser.add_argument("--baseline-obj-map50", type=float, default=None)
     parser.add_argument("--epochs", type=int, default=None)
     parser.add_argument("--batch-size", type=int, default=None)
+    parser.add_argument("--num-workers", type=int, default=None)
+    parser.add_argument("--no-cache", action="store_true")
     parser.add_argument("--max-steps", type=int, default=None)
     parser.add_argument("--no-val", action="store_true")
     args = parser.parse_args()
@@ -36,6 +38,8 @@ def main() -> None:
     t_cfg = cfg["training"]
     ds_dir = args.dataset_dir or Path(cfg["dataset"]["output_dir"])
     ckpt_dir = args.checkpoint_dir or (Path(t_cfg["checkpoint_dir"]) / args.mode)
+    workers = int(args.num_workers if args.num_workers is not None else t_cfg.get("num_workers", 4))
+    cache_in_ram = False if args.no_cache else bool(t_cfg.get("cache_in_ram", False))
 
     if args.mode == "text_only":
         best_pt = train_text_only_baseline(
@@ -47,6 +51,7 @@ def main() -> None:
             lr0=float(t_cfg["lr"]),
             output_dir=ckpt_dir,
             device_str=args.device,
+            workers=workers,
         )
         print(f"Text-only best weights saved: {best_pt}")
         return
@@ -72,6 +77,8 @@ def main() -> None:
         baseline_obj_map50=args.baseline_obj_map50,
         run_val=not args.no_val,
         max_steps=args.max_steps,
+        num_workers=workers,
+        cache_in_ram=cache_in_ram,
     )
     print(json.dumps({k: v for k, v in summary.items() if k != "history"}, indent=2))
 

@@ -12,9 +12,10 @@ from typing import Any
 
 import cv2
 import numpy as np
+import psutil
 import torch
 import yaml
-from torch.utils.data import DataLoader, Dataset
+from torch.utils.data import DataLoader, Dataset, get_worker_info
 
 from src.data_prep import COCO_NAMES, YoloBox, list_images, parse_yolo_labels
 from src.metrics import evaluate_object_detections, evaluate_text_regions
@@ -43,12 +44,19 @@ class JointDetectionDataset(Dataset):
     """Loads paired images, `labels_obj/` (0..79) and `labels_txt/` (0) in 640x640 letterbox space."""
 
     def __init__(
-        self, dataset_dir: str | Path, split: str = "train", imgsz: int = 640, augment: bool = False, seed: int = 42
+        self,
+        dataset_dir: str | Path,
+        split: str = "train",
+        imgsz: int = 640,
+        augment: bool = False,
+        seed: int = 42,
+        cache_in_ram: bool = False,
     ) -> None:
         self.root = Path(dataset_dir)
         self.imgsz = int(imgsz)
         self.augment = augment
-        self._rng = random.Random(seed)
+        self._seed = int(seed)
+        self._rng: random.Random | None = None
         self.img_dir = self.root / "images" / split
         self.obj_dir = self.root / "labels_obj" / split
         self.txt_dir = self.root / "labels_txt" / split
@@ -56,19 +64,46 @@ class JointDetectionDataset(Dataset):
         if not self.image_paths:
             raise FileNotFoundError(f"No images found in {self.img_dir}")
 
-    def __len__(self) -> int:
-        return len(self.image_paths)
+        self._img_cache: torch.Tensor | None = None
+        self._meta_cache: list[tuple[int, int, float, float, float, np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = []
+        if cache_in_ram:
+            est_bytes = len(self.image_paths) * self.imgsz * self.imgsz * 3
+            if psutil.virtual_memory().available >= est_bytes * 2.5:
+                buf = torch.empty((len(self.image_paths), self.imgsz, self.imgsz, 3), dtype=torch.uint8)
+                for idx in range(len(self.image_paths)):
+                    lb, oh, ow, sc, pw, ph, oc, ob, tc, tb = self._load_sample(idx)
+                    buf[idx].copy_(torch.from_numpy(lb))
+                    self._meta_cache.append((oh, ow, sc, pw, ph, oc, ob, tc, tb))
+                self._img_cache = buf.share_memory_()
 
-    def __getitem__(self, index: int) -> dict[str, Any]:
+    def _load_sample(
+        self, index: int
+    ) -> tuple[np.ndarray, int, int, float, float, float, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         p = self.image_paths[index]
         img = cv2.imread(str(p))
         if img is None:
             raise ValueError(f"Unreadable image: {p}")
         oh, ow = img.shape[:2]
+        lb, sc, (pw, ph) = letterbox_image(img, new_shape=self.imgsz)
+        oc, ob = _transform_boxes(parse_yolo_labels(self.obj_dir / f"{p.stem}.txt"), ow, oh, sc, pw, ph, self.imgsz)
+        tc, tb = _transform_boxes(parse_yolo_labels(self.txt_dir / f"{p.stem}.txt"), ow, oh, sc, pw, ph, self.imgsz)
+        return lb, oh, ow, sc, pw, ph, oc, ob, tc, tb
 
-        lb, scale, (pw, ph) = letterbox_image(img, new_shape=self.imgsz)
-        obj_c, obj_b = _transform_boxes(parse_yolo_labels(self.obj_dir / f"{p.stem}.txt"), ow, oh, scale, pw, ph, self.imgsz)
-        txt_c, txt_b = _transform_boxes(parse_yolo_labels(self.txt_dir / f"{p.stem}.txt"), ow, oh, scale, pw, ph, self.imgsz)
+    def __len__(self) -> int:
+        return len(self.image_paths)
+
+    def __getitem__(self, index: int) -> dict[str, Any]:
+        if self._rng is None:
+            wi = get_worker_info()
+            self._rng = random.Random(self._seed + (wi.id + 1 if wi is not None else 0))
+
+        if self._img_cache is not None:
+            oh, ow, sc, pw, ph, oc, ob, tc, tb = self._meta_cache[index]
+            lb = self._img_cache[index].numpy().copy() if self.augment else self._img_cache[index].numpy()
+            obj_c, obj_b = oc, (ob.copy() if self.augment else ob)
+            txt_c, txt_b = tc, (tb.copy() if self.augment else tb)
+        else:
+            lb, oh, ow, sc, pw, ph, obj_c, obj_b, txt_c, txt_b = self._load_sample(index)
 
         if self.augment:
             if self._rng.random() < 0.5:
@@ -85,7 +120,7 @@ class JointDetectionDataset(Dataset):
             "img": tensor,
             "obj_cls": torch.from_numpy(obj_c), "obj_bboxes": torch.from_numpy(obj_b),
             "txt_cls": torch.from_numpy(txt_c), "txt_bboxes": torch.from_numpy(txt_b),
-            "orig_hw": (oh, ow), "letterbox": (scale, pw, ph), "stem": p.stem,
+            "orig_hw": (oh, ow), "letterbox": (sc, pw, ph), "stem": self.image_paths[index].stem,
         }
 
 
@@ -171,15 +206,17 @@ def evaluate_val(
     imgsz: int = 640,
     baseline_obj_map50: float | None = None,
     max_batches: int | None = None,
+    cached_obj_metrics: dict[str, float] | None = None,
 ) -> dict[str, float | None]:
     model.eval()
+    eval_obj = cached_obj_metrics is None
     gt_o, pr_o, gt_t, pr_t, areas = [], [], [], [], []
     for bi, batch in enumerate(val_loader):
         if max_batches is not None and bi >= max_batches:
             break
-        imgs = batch["img"].to(device)
+        imgs = batch["img"].to(device, non_blocking=True)
         oo, to = model(imgs)
-        od = decode_head_numpy(oo[0].cpu().numpy(), conf_thres=0.01, iou_thres=0.45)
+        od = decode_head_numpy(oo[0].cpu().numpy(), conf_thres=0.01, iou_thres=0.45) if eval_obj else None
         td = decode_head_numpy(to[0].cpu().numpy(), conf_thres=0.01, iou_thres=0.45)
 
         for i in range(imgs.shape[0]):
@@ -199,19 +236,18 @@ def evaluate_val(
                     out.append(TextRegionBox(xy, 1.0) if is_txt else DetectionBox(xy, 1.0, int(cf), COCO_NAMES.get(int(cf), str(int(cf)))))
                 return out
 
-            gt_o.append(_gt(batch["obj_batch"], False))
             gt_t.append(_gt(batch["txt_batch"], True))
-
-            o_raw = unletterbox_boxes(od[i][0], sc, pw, ph, oh, ow)
-            pr_o.append([DetectionBox(tuple(float(v) for v in o_raw[k]), float(od[i][1][k]), int(od[i][2][k]), COCO_NAMES.get(int(od[i][2][k]), str(int(od[i][2][k])))) for k in range(len(o_raw))])
             t_raw = unletterbox_boxes(td[i][0], sc, pw, ph, oh, ow)
             pr_t.append([TextRegionBox(tuple(float(v) for v in t_raw[k]), float(td[i][1][k])) for k in range(len(t_raw))])
+            if eval_obj and od is not None:
+                gt_o.append(_gt(batch["obj_batch"], False))
+                o_raw = unletterbox_boxes(od[i][0], sc, pw, ph, oh, ow)
+                pr_o.append([DetectionBox(tuple(float(v) for v in o_raw[k]), float(od[i][1][k]), int(od[i][2][k]), COCO_NAMES.get(int(od[i][2][k]), str(int(od[i][2][k])))) for k in range(len(o_raw))])
 
-    om = evaluate_object_detections(gt_o, pr_o, conf_thres=0.25)
+    om = cached_obj_metrics if cached_obj_metrics is not None else evaluate_object_detections(gt_o, pr_o, conf_thres=0.25, compute_map50_95=False)
     tm = evaluate_text_regions(gt_t, pr_t, areas, conf_thres=0.25)
     return {
         "obj_map50": om["obj_map50"],
-        "obj_map50_95": om["obj_map50_95"],
         "obj_precision": om["obj_precision"],
         "obj_recall": om["obj_recall"],
         "obj_f1": om["obj_f1"],
@@ -293,6 +329,7 @@ def train_unified(
     max_steps: int | None = None,
     max_val_batches: int | None = None,
     num_workers: int = 0,
+    cache_in_ram: bool = False,
     seed: int = 42,
 ) -> dict[str, Any]:
     """Train `UnifiedDualHeadYOLO11n` in `unified_frozen`, `unified_joint`, or `unified_staged` mode."""
@@ -306,13 +343,20 @@ def train_unified(
 
     model = UnifiedDualHeadYOLO11n(weights=weights, freeze_base=(mode != "unified_joint")).to(device)
     loss_fn = DualHeadLoss(model).to(device)
-    train_ds = JointDetectionDataset(dataset_dir, split="train", imgsz=imgsz, augment=True, seed=seed)
-    train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True, num_workers=num_workers, collate_fn=joint_collate_fn)
+    loader_kw: dict[str, Any] = {
+        "batch_size": batch_size,
+        "num_workers": int(num_workers),
+        "pin_memory": device.type == "cuda",
+        "persistent_workers": int(num_workers) > 0,
+        "collate_fn": joint_collate_fn,
+    }
+    train_ds = JointDetectionDataset(dataset_dir, split="train", imgsz=imgsz, augment=True, seed=seed, cache_in_ram=cache_in_ram)
+    train_loader = DataLoader(train_ds, shuffle=True, **loader_kw)
 
     val_loader = None
     if run_val and (Path(dataset_dir) / "images" / "val").exists():
-        val_ds = JointDetectionDataset(dataset_dir, split="val", imgsz=imgsz, augment=False, seed=seed)
-        val_loader = DataLoader(val_ds, batch_size=batch_size, shuffle=False, num_workers=num_workers, collate_fn=joint_collate_fn)
+        val_ds = JointDetectionDataset(dataset_dir, split="val", imgsz=imgsz, augment=False, seed=seed, cache_in_ram=cache_in_ram)
+        val_loader = DataLoader(val_ds, shuffle=False, **loader_kw)
 
     ckpt_root = Path(checkpoint_dir)
     ckpt_root.mkdir(parents=True, exist_ok=True)
@@ -367,7 +411,7 @@ def train_unified(
                 ])
             else:
                 opt = torch.optim.AdamW(base_p + hb_p, lr=lr, weight_decay=weight_decay)
-            sched = _warmup_cosine(opt, n_ep, warmup_e=0)
+            sched = _warmup_cosine(opt, n_ep, warmup_e=(warmup_epochs if mode == "unified_staged" else 0))
         else:
             model.freeze_backbone_and_head_a()
             opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=(lr_head_b_stage1 if mode == "unified_staged" else lr), weight_decay=weight_decay)
@@ -379,10 +423,13 @@ def train_unified(
                 sched.load_state_dict(resume_ckpt["scheduler_state"])
             resume_ckpt = None
 
+        cached_frozen_obj: dict[str, float] | None = None
         for ep in range(start_ep, n_ep + 1):
             logs = _train_epoch(model, loss_fn, train_loader, opt, device, compute_obj=unfreeze, scaler=scaler, max_steps=max_steps)
             sched.step()
-            val_m = evaluate_val(model, val_loader, device, imgsz, baseline_obj_map50, max_val_batches) if val_loader else {}
+            val_m = evaluate_val(model, val_loader, device, imgsz, baseline_obj_map50, max_val_batches, cached_obj_metrics=(None if unfreeze else cached_frozen_obj)) if val_loader else {}
+            if not unfreeze and val_m and cached_frozen_obj is None:
+                cached_frozen_obj = {k: float(val_m[k]) for k in ("obj_map50", "obj_precision", "obj_recall", "obj_f1")}
             score = (
                 float(val_m["txt_map50"]) if (not unfreeze and val_m.get("txt_map50") is not None)
                 else (0.5 * (float(val_m["obj_map50"]) + float(val_m["txt_map50"])) if (unfreeze and val_m.get("obj_map50") is not None and val_m.get("txt_map50") is not None) else -logs["loss_total"])

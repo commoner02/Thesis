@@ -105,12 +105,13 @@ def evaluate_object_detections(
     gt_per_image: Sequence[Sequence[DetectionBox]],
     pred_per_image: Sequence[Sequence[DetectionBox]],
     conf_thres: float = 0.25,
+    compute_map50_95: bool = True,
 ) -> dict[str, float]:
     present = sorted({b.class_id for imgs in gt_per_image for b in imgs})
     if not present:
         return {"obj_map50": 0.0, "obj_map50_95": 0.0, "obj_precision": 0.0, "obj_recall": 0.0, "obj_f1": 0.0}
 
-    thrs = [0.50 + 0.05 * i for i in range(10)]
+    thrs = [0.50 + 0.05 * i for i in range(10)] if compute_map50_95 else [0.50]
     ap50s, ap50_95s = [], []
     tp_sum = pred_sum = gt_sum = 0
 

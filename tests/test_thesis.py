@@ -132,14 +132,14 @@ def test_dual_head_architecture_frozen_preservation_and_staged_training(tmp_path
     with torch.no_grad():
         assert torch.equal(model(probe)[0][0], reloaded(probe)[0][0])
 
-    # Check unified_staged Stage 1 -> Stage 2 + full val metrics + checkpoint resume
+    # Check unified_staged Stage 1 -> Stage 2 + full val metrics + RAM cache + checkpoint resume
     ckpt_staged = tmp_path / "ckpt_staged"
-    s1 = train_unified(ds, mode="unified_staged", stage1_epochs=1, stage2_epochs=0, warmup_epochs=1, batch_size=2, checkpoint_dir=ckpt_staged, device_str="cpu", run_val=True, baseline_obj_map50=0.80, max_steps=1, max_val_batches=1)
+    s1 = train_unified(ds, mode="unified_staged", stage1_epochs=1, stage2_epochs=0, warmup_epochs=1, batch_size=2, checkpoint_dir=ckpt_staged, device_str="cpu", run_val=True, baseline_obj_map50=0.80, max_steps=1, max_val_batches=1, cache_in_ram=True)
     assert len(s1["history"]) == 1 and s1["history"][0]["loss_obj"] == 0.0
     for key in ("obj_map50", "txt_map50", "txt_precision", "txt_recall", "txt_f1"):
         assert key in s1["history"][0]
 
-    s2 = train_unified(ds, mode="unified_staged", stage1_epochs=1, stage2_epochs=1, warmup_epochs=1, batch_size=2, checkpoint_dir=ckpt_staged, resume_from=ckpt_staged / "last.pt", device_str="cpu", run_val=True, baseline_obj_map50=0.80, max_steps=1, max_val_batches=1)
+    s2 = train_unified(ds, mode="unified_staged", stage1_epochs=1, stage2_epochs=1, warmup_epochs=1, batch_size=2, checkpoint_dir=ckpt_staged, resume_from=ckpt_staged / "last.pt", device_str="cpu", run_val=True, baseline_obj_map50=0.80, max_steps=1, max_val_batches=1, cache_in_ram=True)
     assert len(s2["history"]) == 2 and s2["history"][1]["stage"] == 2 and s2["history"][1]["loss_obj"] > 0.0
 
 

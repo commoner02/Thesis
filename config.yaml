@@ -41,7 +41,9 @@ dataset:
 training:
   weights: yolo11n.pt
   imgsz: 640
-  batch_size: 16
+  batch_size: 32
+  num_workers: 4
+  cache_in_ram: true
   weight_decay: 0.0005
   checkpoint_dir: checkpoints
   # Text-Only / Unified Frozen & Joint
