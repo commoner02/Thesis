@@ -16,7 +16,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 
-from src.data_prep import COCO_NAMES, list_images, load_config, parse_yolo_labels, yolo_to_xyxy
+from src.data_prep import COCO_NAMES, extract_polygons, list_images, load_config, parse_yolo_labels, yolo_to_xyxy
 from src.metrics import (
     append_ledger_row,
     box_iou_matrix,
@@ -144,8 +144,8 @@ def run_unified_vs_baselines(
 
     ref_boxes: list[list[TextRegionBox]] = []
     for f in std_frames:
-        dt, _ = ocr_engine(f, use_det=True, use_cls=False, use_rec=False)
-        bs = [TextRegionBox((float(min(p[0] for p in poly)), float(min(p[1] for p in poly)), float(max(p[0] for p in poly)), float(max(p[1] for p in poly))), 0.9) for poly in (dt if dt is not None else [])]
+        raw_det = ocr_engine(f, use_det=True, use_cls=False, use_rec=False)
+        bs = [TextRegionBox((min(p[0] for p in poly), min(p[1] for p in poly), max(p[0] for p in poly), max(p[1] for p in poly)), 0.9) for poly in extract_polygons(raw_det)]
         ref_boxes.append(bs[: int(a_cfg["top_k_ocr"])])
 
     yolo_obj = YOLO(weights).model.cpu().eval()
@@ -344,12 +344,20 @@ def evaluate_ocr_end_to_end(
 
     def _run_baseline(im: np.ndarray) -> list[tuple[tuple[float, float, float, float], str]]:
         base_obj.detect(im)
-        raw, _ = ocr_engine(im, use_det=True, use_cls=bool(o_cfg.get("use_cls", False)), use_rec=True)
+        res = ocr_engine(im, use_det=True, use_cls=bool(o_cfg.get("use_cls", False)), use_rec=True)
+        if hasattr(res, "boxes") and hasattr(res, "txts"):
+            polys = extract_polygons(res.boxes)
+            txts = [str(t) for t in (res.txts or [])]
+            return [((min(p[0] for p in poly), min(p[1] for p in poly), max(p[0] for p in poly), max(p[1] for p in poly)), txts[i] if i < len(txts) else "") for i, poly in enumerate(polys)]
+        raw = res[0] if isinstance(res, tuple) and len(res) == 2 else res
         out = []
         for row in (raw or []):
-            poly, txt = row[0], str(row[1])
-            xs, ys = [float(p[0]) for p in poly], [float(p[1]) for p in poly]
-            out.append(((min(xs), min(ys), max(xs), max(ys)), txt))
+            polys = extract_polygons(row)
+            if not polys:
+                continue
+            poly = polys[0]
+            txt = next((str(x) for x in row if isinstance(x, str)), "")
+            out.append(((min(p[0] for p in poly), min(p[1] for p in poly), max(p[0] for p in poly), max(p[1] for p in poly)), txt))
         return out
 
     systems = {

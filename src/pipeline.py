@@ -329,7 +329,13 @@ class CroppedRapidOCR:
             from rapidocr_onnxruntime import RapidOCR
 
             self._ocr_fn = RapidOCR()
-        raw, _ = self._ocr_fn(crop_bgr, use_det=False, use_cls=self.use_cls, use_rec=True)
+        res = self._ocr_fn(crop_bgr, use_det=False, use_cls=self.use_cls, use_rec=True)
+        if hasattr(res, "txts"):
+            txts = getattr(res, "txts") or []
+            scores = getattr(res, "scores") or [1.0] * len(txts)
+            raw = list(zip(txts, scores))
+        else:
+            raw = res[0] if isinstance(res, tuple) and len(res) == 2 else res
         if not raw:
             return None
 

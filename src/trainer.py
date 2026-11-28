@@ -233,6 +233,7 @@ def train_text_only_baseline(
     lr0: float = 1e-3,
     output_dir: str | Path = "checkpoints/text_only",
     device_str: str = "auto",
+    workers: int = 2,
 ) -> Path:
     """Train standalone single-task YOLO11n on `labels_txt/` via a clean non-destructive view."""
     from ultralytics import YOLO
@@ -246,14 +247,17 @@ def train_text_only_baseline(
         if not si.exists() or not sl.exists():
             continue
         di, dl = staging / "images" / sp, staging / "labels" / sp
-        di.parent.mkdir(parents=True, exist_ok=True)
-        dl.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            os.symlink(si, di, target_is_directory=True)
-            os.symlink(sl, dl, target_is_directory=True)
-        except OSError:
-            shutil.copytree(si, di)
-            shutil.copytree(sl, dl)
+        di.mkdir(parents=True, exist_ok=True)
+        dl.mkdir(parents=True, exist_ok=True)
+        for src_dir, dst_dir in ((si, di), (sl, dl)):
+            for f in src_dir.iterdir():
+                if not f.is_file():
+                    continue
+                dst = dst_dir / f.name
+                try:
+                    os.link(f, dst)
+                except OSError:
+                    shutil.copy2(f, dst)
 
     yaml_path = staging / "data_text_only.yaml"
     yaml_path.write_text(
@@ -261,7 +265,7 @@ def train_text_only_baseline(
         encoding="utf-8",
     )
     train_dev = (0 if torch.cuda.is_available() else "cpu") if device_str == "auto" else device_str
-    res = YOLO(weights).train(data=str(yaml_path), imgsz=imgsz, epochs=epochs, batch=batch_size, lr0=lr0, device=train_dev, project=str(output_dir), name="run", exist_ok=True, verbose=False)
+    res = YOLO(weights).train(data=str(yaml_path), imgsz=imgsz, epochs=epochs, batch=batch_size, lr0=lr0, device=train_dev, workers=workers, project=str(output_dir), name="run", exist_ok=True, verbose=False)
     best = Path(res.save_dir) / "weights" / "best.pt"
     return best if best.exists() else Path(res.save_dir) / "weights" / "last.pt"
 

@@ -18,6 +18,7 @@ from scripts.demo import run_demo
 from src.data_prep import (
     YoloBox,
     check_dataset_sanity,
+    extract_polygons,
     generate_text_pseudolabels,
     prepare_coco_subset,
     save_audit_overlays,
@@ -40,7 +41,7 @@ from src.pipeline import (
     letterbox_image,
     unletterbox_boxes,
 )
-from src.trainer import train_unified
+from src.trainer import train_text_only_baseline, train_unified
 
 
 def _make_synthetic_dataset(root: Path, include_empty_text: bool = False) -> Path:
@@ -85,6 +86,14 @@ def test_data_prep_pipeline_and_real_rapidocr(tmp_path: Path) -> None:
     assert {p.name: p.read_bytes() for p in (ds / "labels_obj").rglob("*.txt")} == obj_before
     assert save_audit_overlays(ds, tmp_path / "audit", split="train") == 1
     assert check_dataset_sanity(ds).is_valid is True
+
+    # Verify extract_polygons handles all RapidOCR return variants (nested, tuple, rec-row, ndarray, object)
+    poly = [[10.0, 20.0], [90.0, 20.0], [90.0, 50.0], [10.0, 50.0]]
+    assert extract_polygons(([poly], [0.5])) == [poly]
+    assert extract_polygons(([[poly]], [0.5])) == [poly]
+    assert extract_polygons(([[poly, "ROOM", 0.9]], [0.5])) == [poly]
+    assert extract_polygons(np.array([poly])) == [poly]
+    assert extract_polygons(type("Out", (), {"boxes": np.array([poly])})()) == [poly]
 
 
 def test_metrics_exact_math() -> None:
@@ -190,6 +199,11 @@ def test_assistive_pipeline_onnx_parity_eval_and_edge_isolation(tmp_path: Path) 
     assert set(ev_uni["stress"].keys()) == {"clean", "motion_blur", "low_light"}
     ev_base = evaluate_dataset(ds, split="test", model_type="baseline_objects", weights="yolo11n.pt")
     assert "obj_map50" in ev_base["obj"] and ev_base["txt"] == {}
+
+    txt_pt = train_text_only_baseline(ds, weights="yolo11n.pt", epochs=1, batch_size=2, imgsz=320, output_dir=tmp_path / "txt_only_ckpt", device_str="cpu", workers=0)
+    assert txt_pt.exists()
+    ev_txt = evaluate_dataset(ds, split="test", model_type="text_only", checkpoint=txt_pt)
+    assert "txt_map50" in ev_txt["txt"] and ev_txt["obj"] == {}
 
     comp = run_unified_vs_baselines(onnx_path=onnx_p, image_source=bus_path, warmup=1, num_frames=1)
     assert "Baseline_YOLO_plus_FullOCR" in comp["models"] and "Unified_ONNX_With_CropOCR" in comp["models"]

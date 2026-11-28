@@ -123,6 +123,49 @@ def yolo_to_xyxy(box: YoloBox, img_w: int, img_h: int) -> tuple[int, int, int, i
     )
 
 
+def _is_point(x: Any) -> bool:
+    return (
+        isinstance(x, (list, tuple, np.ndarray))
+        and len(x) == 2
+        and isinstance(x[0], (int, float, np.number))
+        and isinstance(x[1], (int, float, np.number))
+    )
+
+
+def _is_polygon(x: Any) -> bool:
+    return isinstance(x, (list, tuple, np.ndarray)) and len(x) >= 4 and all(_is_point(pt) for pt in x)
+
+
+def extract_polygons(raw: Any) -> list[list[list[float]]]:
+    """Normalize any RapidOCR detection output shape into a flat list of 4+ point polygons."""
+    if raw is None:
+        return []
+    if hasattr(raw, "boxes"):
+        raw = raw.boxes
+    if isinstance(raw, np.ndarray):
+        raw = raw.tolist()
+    if _is_polygon(raw):
+        return [[[float(pt[0]), float(pt[1])] for pt in raw]]
+    out: list[list[list[float]]] = []
+    if isinstance(raw, (list, tuple)):
+        for item in raw:
+            if item is None or isinstance(item, (str, bytes, int, float, np.number, bool)):
+                continue
+            out.extend(extract_polygons(item))
+    return out
+
+
+def _sanitize_yolo_box(b: YoloBox) -> YoloBox | None:
+    x1 = max(0.0, min(1.0, b.xc - 0.5 * b.w))
+    y1 = max(0.0, min(1.0, b.yc - 0.5 * b.h))
+    x2 = max(0.0, min(1.0, b.xc + 0.5 * b.w))
+    y2 = max(0.0, min(1.0, b.yc + 0.5 * b.h))
+    w, h = x2 - x1, y2 - y1
+    if w <= 1e-6 or h <= 1e-6:
+        return None
+    return YoloBox(b.class_id, 0.5 * (x1 + x2), 0.5 * (y1 + y2), w, h)
+
+
 def polygon_to_yolo_box(
     polygon: Any, img_w: int, img_h: int, class_id: int = 0
 ) -> tuple[YoloBox, float, float] | None:
@@ -173,10 +216,10 @@ def prepare_coco_subset(
             lbl_path = raw_lbl_root / f"{img_path.stem}.txt"
         if not lbl_path.exists():
             continue
-        boxes = parse_yolo_labels(lbl_path)
-        if not any(b.class_id in target_ids for b in boxes):
+        raw_boxes = [sb for b in parse_yolo_labels(lbl_path) if (sb := _sanitize_yolo_box(b)) is not None]
+        if not any(b.class_id in target_ids for b in raw_boxes):
             continue
-        kept = [b for b in boxes if b.class_id in target_ids] if filter_boxes_to_subset else boxes
+        kept = [b for b in raw_boxes if b.class_id in target_ids] if filter_boxes_to_subset else raw_boxes
         matched.append((img_path, kept))
 
     rng = random.Random(seed)
@@ -257,17 +300,16 @@ def generate_text_pseudolabels(
             if img is None:
                 raise ValueError(f"Unreadable image: {img_path}")
             h, w = img.shape[:2]
-            dt_boxes, _ = det_fn(img)
+            raw_det = det_fn(img)
 
             kept: list[YoloBox] = []
-            if dt_boxes is not None:
-                for poly in dt_boxes:
-                    conv = polygon_to_yolo_box(poly, w, h, class_id=0)
-                    if conv is None:
-                        continue
-                    ybox, pw, ph = conv
-                    if pw >= min_box_width_px and ph >= min_box_height_px and (pw * ph) >= min_box_area_px:
-                        kept.append(ybox)
+            for poly in extract_polygons(raw_det):
+                conv = polygon_to_yolo_box(poly, w, h, class_id=0)
+                if conv is None:
+                    continue
+                ybox, pw, ph = conv
+                if pw >= min_box_width_px and ph >= min_box_height_px and (pw * ph) >= min_box_area_px:
+                    kept.append(ybox)
 
             write_yolo_labels(txt_dir / f"{img_path.stem}.txt", kept)
             s_imgs += 1
