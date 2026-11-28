@@ -1,0 +1,77 @@
+# Unified Assistive Vision Configuration
+seed: 42
+
+dataset:
+  raw_coco_images: data/coco_raw/images
+  raw_coco_labels: data/coco_raw/labels
+  output_dir: data/joint_dataset
+  audit_dir: data/audit_overlays
+  max_images: 5000
+  filter_boxes_to_subset: false
+  splits:
+    train: 0.70
+    val: 0.15
+    test: 0.15
+  indoor_assistive_classes:
+    - person
+    - bicycle
+    - backpack
+    - umbrella
+    - handbag
+    - suitcase
+    - bottle
+    - cup
+    - chair
+    - couch
+    - potted plant
+    - bed
+    - dining table
+    - toilet
+    - tv
+    - laptop
+    - book
+    - clock
+    - stop sign
+    - bench
+  pseudo_labeling:
+    min_box_width_px: 8
+    min_box_height_px: 6
+    min_box_area_px: 64
+
+training:
+  weights: yolo11n.pt
+  imgsz: 640
+  batch_size: 16
+  weight_decay: 0.0005
+  checkpoint_dir: checkpoints
+  # Text-Only / Unified Frozen & Joint
+  epochs: 50
+  lr: 0.001
+  # Unified Staged
+  stage1_epochs: 15
+  stage2_epochs: 35
+  warmup_epochs: 2
+  lr_head_b_stage1: 0.001
+  lr_backbone_and_head_a: 0.0001
+  lr_head_b_stage2: 0.0005
+
+pipeline:
+  runtime: pytorch   # pytorch | onnx
+  weights: yolo11n.pt
+  onnx_path: exports/dual_head_yolo11n.onnx
+  detector_imgsz: 640
+  conf_thres_obj: 0.35
+  conf_thres_txt: 0.30
+  iou_thres: 0.45
+  association:
+    iota_containment_thres: 0.40
+    max_center_dist_norm: 0.25
+    top_k_ocr: 5
+    zone_left_max: 0.333
+    zone_center_max: 0.667
+  ocr:
+    use_cls: false
+    crop_padding_ratio: 0.15
+    min_crop_width_px: 12
+    min_crop_height_px: 10
+    min_laplacian_var: 0.0  # 0.0 = disabled by default (optional experimental filter)
