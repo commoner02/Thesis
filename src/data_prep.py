@@ -228,13 +228,15 @@ def generate_text_pseudolabels(
     splits: tuple[str, ...] = ("train", "val", "test"),
     detector: Callable[[np.ndarray], tuple[Any, float]] | None = None,
 ) -> dict[str, Any]:
-    """Run offline RapidOCR `text_det` once and write `labels_txt/` without touching `labels_obj/`."""
+    """Run offline RapidOCR text detection once and write `labels_txt/` without touching `labels_obj/`."""
     root = Path(dataset_dir)
     if detector is None:
         from rapidocr_onnxruntime import RapidOCR
 
         engine = RapidOCR()
-        det_fn = engine.text_det
+
+        def det_fn(im: np.ndarray) -> tuple[Any, Any]:
+            return engine(im, use_det=True, use_cls=False, use_rec=False)
     else:
         det_fn = detector
 

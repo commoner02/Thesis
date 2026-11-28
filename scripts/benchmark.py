@@ -144,7 +144,7 @@ def run_unified_vs_baselines(
 
     ref_boxes: list[list[TextRegionBox]] = []
     for f in std_frames:
-        dt, _ = ocr_engine.text_det(f)
+        dt, _ = ocr_engine(f, use_det=True, use_cls=False, use_rec=False)
         bs = [TextRegionBox((float(min(p[0] for p in poly)), float(min(p[1] for p in poly)), float(max(p[0] for p in poly)), float(max(p[1] for p in poly))), 0.9) for poly in (dt if dt is not None else [])]
         ref_boxes.append(bs[: int(a_cfg["top_k_ocr"])])
 
