@@ -14,3 +14,4 @@ checkpoints/
 *.png
 *.webp
 .DS_Store
+updates/
